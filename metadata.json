@@ -1,0 +1,6 @@
+{
+  "name": "KoraDesk",
+  "description": "WhatsApp-first AI Business Automation SaaS platform for multi-tenant customer conversations, lead qualification, bookings, orders, and voice operations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
