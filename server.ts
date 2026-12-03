@@ -24,9 +24,8 @@ interface AuthenticatedRequest extends Request {
   userId?: string;
 }
 
-const rateBuckets = new Map<string, { count: number; resetAt: number }>();
-
 function rateLimit(maxRequests = 120, windowMs = 60_000) {
+  const rateBuckets = new Map<string, { count: number; resetAt: number }>();
   return (req: Request, res: Response, next: NextFunction) => {
     const key = req.ip || 'local';
     const now = Date.now();
@@ -103,6 +102,140 @@ async function startServer() {
 
   app.get('/api/public/plans', (_req, res) => {
     res.json({ plans: tenantStore.plans });
+  });
+
+  app.get('/api/public/legal-config', (_req, res) => {
+    res.json({ config: tenantStore.getLegalConfig() });
+  });
+
+  // Public Contact & Privacy Enquiries (rate-limited + honeypot anti-spam)
+  app.post('/api/public/contact', rateLimit(15, 900_000), (req, res) => {
+    const schema = z.object({
+      category: z.enum(['general_support', 'technical_support', 'privacy', 'data_deletion', 'business']),
+      fullName: z.string().min(2).max(120),
+      email: z.string().email().max(160),
+      organizationName: z.string().max(140).optional().default(''),
+      subject: z.string().min(3).max(180),
+      message: z.string().min(10).max(4000),
+      website: z.string().optional().default(''),
+      humanCheck: z.number().optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Please complete all required fields (message must be at least 10 characters).' });
+    }
+    // Honeypot anti-spam trap
+    if (parsed.data.website && parsed.data.website.trim().length > 0) {
+      return res.status(400).json({ error: 'Submission rejected by spam protection.' });
+    }
+    const enquiry = tenantStore.createContactEnquiry({
+      category: parsed.data.category,
+      fullName: parsed.data.fullName.trim(),
+      email: parsed.data.email.trim().toLowerCase(),
+      organizationName: parsed.data.organizationName.trim(),
+      subject: parsed.data.subject.trim(),
+      message: parsed.data.message.trim(),
+    });
+    return res.status(201).json({
+      referenceCode: enquiry.referenceCode,
+      status: enquiry.status,
+      message: 'Your enquiry has been recorded. Keep your reference number for follow-up.',
+    });
+  });
+
+  // Public User Data Deletion Request (rate-limited + honeypot + forbids credentials)
+  app.post('/api/public/data-deletion', rateLimit(10, 900_000), (req, res) => {
+    const schema = z.object({
+      fullName: z.string().min(2).max(120),
+      email: z.string().email().max(160),
+      organizationName: z.string().min(2).max(140),
+      description: z.string().min(10).max(3000),
+      confirmed: z.literal(true),
+      website: z.string().optional().default(''),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: 'Please complete all fields, provide a 10+ character description, and check the confirmation box.',
+      });
+    }
+    if (parsed.data.website && parsed.data.website.trim().length > 0) {
+      return res.status(400).json({ error: 'Submission rejected by spam protection.' });
+    }
+    if (/password|token|secret|api[_ ]?key/i.test(parsed.data.description)) {
+      return res.status(400).json({
+        error: 'Do not include passwords, access tokens, or API credentials in your deletion request.',
+      });
+    }
+    const record = tenantStore.createDeletionRequest({
+      requesterName: parsed.data.fullName.trim(),
+      requesterEmail: parsed.data.email.trim().toLowerCase(),
+      organizationName: parsed.data.organizationName.trim(),
+      description: parsed.data.description.trim(),
+      source: 'public_form',
+    });
+    return res.status(201).json({
+      referenceCode: record.referenceCode,
+      status: record.status,
+      slaDays: tenantStore.getLegalConfig().deletionSlaDays,
+    });
+  });
+
+  app.get('/api/public/data-deletion/:referenceCode', (req, res) => {
+    const code = String(req.params.referenceCode || '').trim().toUpperCase();
+    const match = tenantStore.deletionRequests.find((r) => r.referenceCode === code);
+    if (!match) {
+      return res.status(404).json({ error: 'No deletion request found for that reference code.' });
+    }
+    return res.json({
+      referenceCode: match.referenceCode,
+      status: match.status,
+      source: match.source,
+      createdAt: match.createdAt,
+      updatedAt: match.updatedAt,
+    });
+  });
+
+  // Meta Platform Data Deletion Callback (signed_request verification)
+  app.post('/api/webhooks/meta-data-deletion', express.urlencoded({ extended: false }), (req, res) => {
+    const appSecret = process.env.META_APP_SECRET;
+    if (!appSecret) {
+      return res.status(503).json({
+        error: 'META_APP_SECRET is not configured on the server; Meta deletion callback verification is inactive.',
+      });
+    }
+    const signedRequest = String(req.body?.signed_request || '');
+    const parts = signedRequest.split('.');
+    if (parts.length !== 2) {
+      return res.status(400).json({ error: 'Invalid Meta signed_request format.' });
+    }
+    try {
+      const [encodedSig, payload] = parts;
+      const sig = Buffer.from(encodedSig.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+      const expectedSig = crypto.createHmac('sha256', appSecret).update(payload).digest();
+      if (sig.length !== expectedSig.length || !crypto.timingSafeEqual(sig, expectedSig)) {
+        return res.status(401).json({ error: 'Invalid Meta signed_request signature.' });
+      }
+      const decoded = JSON.parse(
+        Buffer.from(payload.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8')
+      ) as { user_id?: string };
+      const metaUserId = String(decoded.user_id || 'unknown');
+      const record = tenantStore.createDeletionRequest({
+        requesterName: 'Meta Platform User',
+        requesterEmail: 'meta-callback@redacted',
+        organizationName: 'Meta WhatsApp Integration',
+        description: `Meta data deletion callback for user_id=${metaUserId}`,
+        source: 'meta_callback',
+        metaUserId,
+      });
+      const baseUrl = (process.env.KORADESK_WEBSITE_URL || process.env.APP_URL || '').replace(/\/$/, '');
+      return res.status(200).json({
+        url: `${baseUrl}/data-deletion?code=${record.referenceCode}`,
+        confirmation_code: record.referenceCode,
+      });
+    } catch {
+      return res.status(400).json({ error: 'Malformed Meta signed_request payload.' });
+    }
   });
 
   // --- AUTHENTICATION ---
@@ -1231,6 +1364,139 @@ async function startServer() {
     });
   });
 
+  // --- PRIVACY & DATA MANAGEMENT (Dashboard -> Settings -> Privacy & Data) ---
+  app.get('/api/privacy/overview', requireAuth, (req: AuthenticatedRequest, res) => {
+    const orgId = resolveOrg(req, res);
+    if (!orgId) return;
+    const waConn = tenantStore.whatsappConnections.get(orgId) || null;
+    const deletionRequests = tenantStore.deletionRequests.filter((d) => d.organizationId === orgId);
+    const privacyLogs = tenantStore.privacyAuditLogs.filter((l) => l.organizationId === orgId);
+    return res.json({
+      whatsappConnection: waConn,
+      deletionRequests,
+      privacyAuditLogs: privacyLogs,
+      legalConfig: tenantStore.getLegalConfig(),
+    });
+  });
+
+  app.get('/api/privacy/export', requireAuth, (req: AuthenticatedRequest, res) => {
+    const orgId = resolveOrg(req, res);
+    if (!orgId) return;
+    const user = tenantStore.getUserById(req.userId!);
+    const archive = tenantStore.exportOrganizationData(orgId, user?.email || 'owner');
+    res.setHeader('Content-Disposition', `attachment; filename="koradesk-export-${orgId}.json"`);
+    return res.json(archive);
+  });
+
+  app.post('/api/privacy/deletion-requests', requireAuth, (req: AuthenticatedRequest, res) => {
+    const orgId = resolveOrg(req, res);
+    if (!orgId) return;
+    const schema = z.object({
+      description: z.string().min(5).max(2000).default('Full organization workspace data deletion request'),
+      confirmed: z.literal(true),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Please confirm data deletion and provide a brief reason.' });
+    }
+    const user = tenantStore.getUserById(req.userId!)!;
+    const org = tenantStore.organizations.get(orgId)!;
+    const record = tenantStore.createDeletionRequest({
+      organizationId: orgId,
+      requesterName: user.fullName,
+      requesterEmail: user.email,
+      organizationName: org.name,
+      description: parsed.data.description,
+      source: 'dashboard',
+    });
+    return res.status(201).json({ deletionRequest: record });
+  });
+
+  app.post('/api/whatsapp/disconnect', requireAuth, (req: AuthenticatedRequest, res) => {
+    const orgId = resolveOrg(req, res);
+    if (!orgId) return;
+    const user = tenantStore.getUserById(req.userId!);
+    const connection = tenantStore.disconnectWhatsApp(orgId, user?.fullName || 'Owner');
+    return res.json({ connection });
+  });
+
+  // Search Engine Crawling & Legal Route Metadata
+  const LEGAL_ROUTE_META: Record<string, { title: string; description: string }> = {
+    '/privacy': {
+      title: 'Privacy Policy — KoraDesk',
+      description: 'How KoraDesk collects, processes, protects, and deletes account, WhatsApp Business, and AI workflow data.',
+    },
+    '/terms': {
+      title: 'Terms of Service — KoraDesk',
+      description: 'Terms governing use of the KoraDesk WhatsApp-first AI Business Automation SaaS platform.',
+    },
+    '/data-deletion': {
+      title: 'User Data Deletion Instructions — KoraDesk',
+      description: 'Step-by-step instructions and request form to delete your KoraDesk workspace and Meta/WhatsApp integration data.',
+    },
+    '/cookies': {
+      title: 'Cookie Policy — KoraDesk',
+      description: 'Information on essential session mechanisms, preferences, and cookie controls on KoraDesk.',
+    },
+    '/contact': {
+      title: 'Contact & Privacy Enquiries — KoraDesk',
+      description: 'Contact KoraDesk for general support, technical assistance, privacy requests, and data deletion enquiries.',
+    },
+    '/acceptable-use': {
+      title: 'Acceptable Use Policy — KoraDesk',
+      description: 'Permitted and prohibited uses of KoraDesk WhatsApp automation, AI agents, and Meta Business messaging.',
+    },
+  };
+
+  app.get('/robots.txt', (_req, res) => {
+    const base = (process.env.KORADESK_WEBSITE_URL || process.env.APP_URL || '').replace(/\/$/, '');
+    res.type('text/plain').send(
+      [
+        'User-agent: *',
+        'Allow: /',
+        'Allow: /privacy',
+        'Allow: /terms',
+        'Allow: /data-deletion',
+        'Allow: /cookies',
+        'Allow: /contact',
+        'Allow: /acceptable-use',
+        base && base !== 'MY_APP_URL' ? `Sitemap: ${base}/sitemap.xml` : '',
+      ]
+        .filter(Boolean)
+        .join('\n')
+    );
+  });
+
+  app.get('/sitemap.xml', (req, res) => {
+    const hostBase = `${req.protocol}://${req.get('host')}`;
+    const envBase = (process.env.KORADESK_WEBSITE_URL || process.env.APP_URL || '').replace(/\/$/, '');
+    const base = envBase && envBase !== 'MY_APP_URL' ? envBase : hostBase;
+    const urls = ['/', '/privacy', '/terms', '/data-deletion', '/cookies', '/contact', '/acceptable-use'];
+    const xml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+      ...urls.map((u) => `  <url><loc>${base}${u}</loc><changefreq>monthly</changefreq></url>`),
+      '</urlset>',
+    ].join('\n');
+    res.type('application/xml').send(xml);
+  });
+
+  const injectRouteMeta = (html: string, reqPath: string): string => {
+    const meta = LEGAL_ROUTE_META[reqPath];
+    if (!meta) return html;
+    return html
+      .replace(/<title>.*?<\/title>/, `<title>${meta.title}</title>`)
+      .replace(
+        /<meta\s+name="description"\s+content="[^"]*"\s*\/>/,
+        `<meta name="description" content="${meta.description}" />\n    <meta name="robots" content="index, follow" />`
+      )
+      .replace(/<meta\s+property="og:title"\s+content="[^"]*"\s*\/>/, `<meta property="og:title" content="${meta.title}" />`)
+      .replace(
+        /<meta\s+property="og:description"\s+content="[^"]*"\s*\/>/,
+        `<meta property="og:description" content="${meta.description}" />`
+      );
+  };
+
   // Vite dev middleware or production static assets
   const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.resolve(__dirname, 'dist', 'index.html'));
   if (!isProd) {
@@ -1238,12 +1504,22 @@ async function startServer() {
       server: { middlewareMode: true },
       appType: 'spa',
     });
+    app.get(Object.keys(LEGAL_ROUTE_META), async (req, res, next) => {
+      try {
+        const template = fs.readFileSync(path.resolve(__dirname, 'index.html'), 'utf-8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, injectRouteMeta(template, req.path));
+        res.status(200).set({ 'Content-Type': 'text/html' }).end(transformed);
+      } catch (e) {
+        next(e);
+      }
+    });
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.resolve(distDir, 'index.html'));
+    app.get('*', (req, res) => {
+      const rawHtml = fs.readFileSync(path.resolve(distDir, 'index.html'), 'utf-8');
+      res.status(200).set({ 'Content-Type': 'text/html' }).send(injectRouteMeta(rawHtml, req.path));
     });
   }
 

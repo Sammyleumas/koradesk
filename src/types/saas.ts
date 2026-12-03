@@ -342,3 +342,62 @@ export interface AppNotification {
   isRead: boolean;
   createdAt: string;
 }
+
+export interface LegalConfig {
+  legalEntity: string;
+  businessAddress: string;
+  supportEmail: string;
+  privacyEmail: string;
+  legalCountry: string;
+  websiteUrl: string;
+  deletionSlaDays: number;
+  lastUpdated: string;
+  activeAnalyticsCookies: boolean;
+  metaDeletionCallbackConfigured: boolean;
+  configuredFlags: {
+    legalEntity: boolean;
+    businessAddress: boolean;
+    supportEmail: boolean;
+    privacyEmail: boolean;
+    legalCountry: boolean;
+    websiteUrl: boolean;
+  };
+}
+
+export interface DataDeletionRequest {
+  id: string;
+  organizationId?: string;
+  referenceCode: string;
+  requesterName: string;
+  requesterEmail: string;
+  organizationName: string;
+  description: string;
+  source: 'dashboard' | 'public_form' | 'meta_callback';
+  status: 'pending_verification' | 'verified' | 'in_progress' | 'completed' | 'rejected';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ContactEnquiry {
+  id: string;
+  referenceCode: string;
+  category: 'general_support' | 'technical_support' | 'privacy' | 'data_deletion' | 'business';
+  fullName: string;
+  email: string;
+  organizationName: string;
+  subject: string;
+  message: string;
+  status: 'received' | 'in_review' | 'resolved';
+  createdAt: string;
+}
+
+export interface PrivacyAuditLog {
+  id: string;
+  organizationId?: string;
+  actorEmail?: string;
+  action: string;
+  referenceCode?: string;
+  detail: string;
+  createdAt: string;
+}
+

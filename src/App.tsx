@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import { PublicWebsite } from './components/PublicWebsite';
+import { LegalPages } from './components/LegalPages';
 import { AuthOnboarding } from './components/AuthOnboarding';
 import { DashboardShell } from './components/dashboard/DashboardShell';
 import { OverviewModule } from './components/dashboard/OverviewModule';
@@ -26,6 +27,8 @@ import {
 } from './components/dashboard/AdminModules';
 import type { AppNotification } from './types/saas';
 
+const LEGAL_ROUTES = new Set(['privacy', 'terms', 'data-deletion', 'cookies', 'contact', 'acceptable-use']);
+
 function AppRouter() {
   const { route, section } = useApp();
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
@@ -33,6 +36,10 @@ function AppRouter() {
 
   if (route === 'marketing') {
     return <PublicWebsite />;
+  }
+
+  if (LEGAL_ROUTES.has(route)) {
+    return <LegalPages activeRoute={route as any} />;
   }
 
   if (route !== 'dashboard') {

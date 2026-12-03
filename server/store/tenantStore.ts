@@ -8,18 +8,22 @@ import type {
   Booking,
   CallPermission,
   CallSession,
+  ContactEnquiry,
   Conversation,
   Customer,
+  DataDeletionRequest,
   Department,
   IntegrationStatus,
   KnowledgeDocument,
   Lead,
   LeadStage,
+  LegalConfig,
   Message,
   Order,
   Organization,
   PhoneNumberCapability,
   PricingPlan,
+  PrivacyAuditLog,
   ServiceItem,
   TeamMember,
   ToolApproval,
@@ -215,6 +219,9 @@ class TenantStore {
   approvals = new Map<string, ToolApproval[]>();
   auditLogs = new Map<string, AuditLog[]>();
   notifications = new Map<string, AppNotification[]>();
+  deletionRequests: DataDeletionRequest[] = [];
+  contactEnquiries: ContactEnquiry[] = [];
+  privacyAuditLogs: PrivacyAuditLog[] = [];
   webhookEvents: WebhookEventRecord[] = [];
   usageTokens = new Map<string, number>();
   plans: PricingPlan[] = [
@@ -1534,6 +1541,176 @@ class TenantStore {
       conv.lastMessageAt = created.createdAt;
     }
     return created;
+  }
+
+  getLegalConfig(): LegalConfig {
+    const legalEntity = process.env.KORADESK_LEGAL_ENTITY?.trim();
+    const businessAddress = process.env.KORADESK_BUSINESS_ADDRESS?.trim();
+    const supportEmail = process.env.KORADESK_SUPPORT_EMAIL?.trim();
+    const privacyEmail = process.env.KORADESK_PRIVACY_EMAIL?.trim();
+    const legalCountry = process.env.KORADESK_LEGAL_COUNTRY?.trim();
+    const websiteUrl = (process.env.KORADESK_WEBSITE_URL || process.env.APP_URL || '').trim();
+    const slaRaw = Number(process.env.KORADESK_DELETION_SLA_DAYS || '30');
+
+    return {
+      legalEntity: legalEntity || '[KORADESK_LEGAL_ENTITY — Pending Configuration]',
+      businessAddress: businessAddress || '[KORADESK_BUSINESS_ADDRESS — Pending Configuration]',
+      supportEmail: supportEmail || '[KORADESK_SUPPORT_EMAIL — Pending Configuration]',
+      privacyEmail: privacyEmail || '[KORADESK_PRIVACY_EMAIL — Pending Configuration]',
+      legalCountry: legalCountry || 'Federal Republic of Nigeria (Pending Legal Review)',
+      websiteUrl: websiteUrl && websiteUrl !== 'MY_APP_URL' ? websiteUrl : '[KORADESK_WEBSITE_URL — Pending Configuration]',
+      deletionSlaDays: Number.isFinite(slaRaw) && slaRaw > 0 ? slaRaw : 30,
+      lastUpdated: 'December 3, 2026',
+      activeAnalyticsCookies: false,
+      metaDeletionCallbackConfigured: Boolean(process.env.META_APP_SECRET),
+      configuredFlags: {
+        legalEntity: Boolean(legalEntity),
+        businessAddress: Boolean(businessAddress),
+        supportEmail: Boolean(supportEmail),
+        privacyEmail: Boolean(privacyEmail),
+        legalCountry: Boolean(legalCountry),
+        websiteUrl: Boolean(websiteUrl && websiteUrl !== 'MY_APP_URL'),
+      },
+    };
+  }
+
+  createDeletionRequest(params: {
+    organizationId?: string;
+    requesterName: string;
+    requesterEmail: string;
+    organizationName: string;
+    description: string;
+    source: DataDeletionRequest['source'];
+    metaUserId?: string;
+  }): DataDeletionRequest {
+    const now = new Date().toISOString();
+    const suffix = crypto.randomBytes(3).toString('hex').toUpperCase();
+    const prefix = params.source === 'meta_callback' ? 'DEL-META' : params.source === 'dashboard' ? 'DEL-ORG' : 'DEL-PUB';
+    const referenceCode = `${prefix}-${suffix}`;
+    const record: DataDeletionRequest = {
+      id: `del-${crypto.randomUUID()}`,
+      organizationId: params.organizationId,
+      referenceCode,
+      requesterName: params.requesterName,
+      requesterEmail: params.requesterEmail,
+      organizationName: params.organizationName,
+      description: params.description,
+      source: params.source,
+      status: params.source === 'dashboard' ? 'verified' : 'pending_verification',
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.deletionRequests.unshift(record);
+    this.privacyAuditLogs.unshift({
+      id: `paud-${crypto.randomUUID()}`,
+      organizationId: params.organizationId,
+      actorEmail: params.source === 'meta_callback' ? undefined : params.requesterEmail,
+      action: `privacy.deletion_requested.${params.source}`,
+      referenceCode,
+      detail: `Created deletion tracking record (${record.status})`,
+      createdAt: now,
+    });
+    if (params.organizationId) {
+      this.addAuditLog(
+        params.organizationId,
+        params.requesterName,
+        'privacy.deletion_requested',
+        'organization',
+        `Submitted data deletion request ${referenceCode}`
+      );
+      this.addNotification(
+        params.organizationId,
+        'Data deletion request recorded',
+        `Reference ${referenceCode} has been logged for review.`,
+        'system'
+      );
+    }
+    return record;
+  }
+
+  createContactEnquiry(params: {
+    category: ContactEnquiry['category'];
+    fullName: string;
+    email: string;
+    organizationName: string;
+    subject: string;
+    message: string;
+  }): ContactEnquiry {
+    const now = new Date().toISOString();
+    const referenceCode = `ENQ-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const record: ContactEnquiry = {
+      id: `enq-${crypto.randomUUID()}`,
+      referenceCode,
+      ...params,
+      status: 'received',
+      createdAt: now,
+    };
+    this.contactEnquiries.unshift(record);
+    this.privacyAuditLogs.unshift({
+      id: `paud-${crypto.randomUUID()}`,
+      actorEmail: params.email,
+      action: `contact.enquiry.${params.category}`,
+      referenceCode,
+      detail: `Public enquiry received (${params.category})`,
+      createdAt: now,
+    });
+    return record;
+  }
+
+  exportOrganizationData(organizationId: string, actorEmail: string) {
+    const org = this.organizations.get(organizationId);
+    if (!org) throw new Error('Organization not found.');
+    const now = new Date().toISOString();
+    this.privacyAuditLogs.unshift({
+      id: `paud-${crypto.randomUUID()}`,
+      organizationId,
+      actorEmail,
+      action: 'privacy.data_exported',
+      detail: 'Exported tenant JSON archive from Privacy & Data settings.',
+      createdAt: now,
+    });
+    this.addAuditLog(organizationId, actorEmail, 'privacy.data_exported', 'organization', 'Downloaded tenant data export.');
+    return {
+      exportedAt: now,
+      organization: org,
+      departments: this.departments.get(organizationId) || [],
+      agents: this.agents.get(organizationId) || [],
+      customers: this.customers.get(organizationId) || [],
+      conversations: this.conversations.get(organizationId) || [],
+      leads: this.leads.get(organizationId) || [],
+      bookings: this.bookings.get(organizationId) || [],
+      orders: this.orders.get(organizationId) || [],
+      knowledgeDocuments: this.knowledgeDocs.get(organizationId) || [],
+      automations: this.automations.get(organizationId) || [],
+      whatsappConnection: this.whatsappConnections.get(organizationId) || null,
+    };
+  }
+
+  disconnectWhatsApp(organizationId: string, actorName: string): WhatsAppConnection {
+    const conn = this.whatsappConnections.get(organizationId);
+    if (!conn) throw new Error('WhatsApp connection record not found.');
+    conn.connectionStatus = 'disconnected';
+    conn.webhookVerified = false;
+    conn.permissionsGranted = [];
+    conn.wabaId = undefined;
+    conn.phoneNumberId = undefined;
+    conn.lastSyncedAt = new Date().toISOString();
+    this.addAuditLog(
+      organizationId,
+      actorName,
+      'whatsapp.disconnected',
+      'whatsapp_connection',
+      'Disconnected WhatsApp Business integration from Privacy & Data settings.'
+    );
+    this.privacyAuditLogs.unshift({
+      id: `paud-${crypto.randomUUID()}`,
+      organizationId,
+      actorEmail: actorName,
+      action: 'whatsapp.disconnected',
+      detail: 'Disconnected WhatsApp integration and cleared permissions.',
+      createdAt: new Date().toISOString(),
+    });
+    return conn;
   }
 }
 

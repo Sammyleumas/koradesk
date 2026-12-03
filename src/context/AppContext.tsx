@@ -2,8 +2,17 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import { apiFetch, setActiveOrgId, setAuthToken } from '../lib/api';
 import type { Organization, ThemeMode, UserProfile } from '../types/saas';
 
+export type LegalRoute =
+  | 'privacy'
+  | 'terms'
+  | 'data-deletion'
+  | 'cookies'
+  | 'contact'
+  | 'acceptable-use';
+
 export type AppRoute =
   | 'marketing'
+  | LegalRoute
   | 'login'
   | 'signup'
   | 'forgot-password'
@@ -28,6 +37,49 @@ export type DashboardSection =
   | 'integrations'
   | 'billing'
   | 'settings';
+
+const PATH_TO_ROUTE: Record<string, AppRoute> = {
+  '/': 'marketing',
+  '/privacy': 'privacy',
+  '/terms': 'terms',
+  '/data-deletion': 'data-deletion',
+  '/cookies': 'cookies',
+  '/contact': 'contact',
+  '/acceptable-use': 'acceptable-use',
+  '/login': 'login',
+  '/signup': 'signup',
+};
+
+const ROUTE_TO_PATH: Partial<Record<AppRoute, string>> = {
+  marketing: '/',
+  privacy: '/privacy',
+  terms: '/terms',
+  'data-deletion': '/data-deletion',
+  cookies: '/cookies',
+  contact: '/contact',
+  'acceptable-use': '/acceptable-use',
+  login: '/login',
+  signup: '/signup',
+};
+
+const ROUTE_TITLES: Partial<Record<AppRoute, string>> = {
+  marketing: 'KoraDesk — WhatsApp AI Business Automation',
+  privacy: 'Privacy Policy — KoraDesk',
+  terms: 'Terms of Service — KoraDesk',
+  'data-deletion': 'User Data Deletion Instructions — KoraDesk',
+  cookies: 'Cookie Policy — KoraDesk',
+  contact: 'Contact & Privacy Enquiries — KoraDesk',
+  'acceptable-use': 'Acceptable Use Policy — KoraDesk',
+  login: 'Sign In — KoraDesk',
+  signup: 'Create Account — KoraDesk',
+  dashboard: 'Dashboard — KoraDesk',
+};
+
+function resolveInitialRoute(): AppRoute {
+  if (typeof window === 'undefined') return 'marketing';
+  const cleanPath = window.location.pathname.replace(/\/+$/, '') || '/';
+  return PATH_TO_ROUTE[cleanPath] || 'marketing';
+}
 
 interface AppContextValue {
   theme: ThemeMode;
@@ -64,11 +116,38 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<ThemeMode>('light');
-  const [route, setRoute] = useState<AppRoute>('marketing');
+  const [route, setRouteState] = useState<AppRoute>(resolveInitialRoute);
   const [section, setSection] = useState<DashboardSection>('overview');
   const [user, setUser] = useState<UserProfile | null>(null);
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [activeOrgIdState, setActiveOrgIdState] = useState<string | null>(null);
+
+  const setRoute = (nextRoute: AppRoute) => {
+    setRouteState(nextRoute);
+    if (typeof window !== 'undefined') {
+      const targetPath = ROUTE_TO_PATH[nextRoute];
+      if (targetPath && window.location.pathname !== targetPath) {
+        window.history.pushState({}, '', targetPath);
+      }
+      if (ROUTE_TITLES[nextRoute]) {
+        document.title = ROUTE_TITLES[nextRoute]!;
+      }
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (ROUTE_TITLES[route]) {
+      document.title = ROUTE_TITLES[route]!;
+    }
+    const onPopState = () => {
+      const next = resolveInitialRoute();
+      setRouteState(next);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -142,7 +221,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setOrganizations(nextOrgs);
     selectOrganization(res.organization.id);
     setRoute('dashboard');
-    // Direct new organization owners straight to WhatsApp connection setup
     setSection('integrations');
     return res.organization;
   };

@@ -606,29 +606,144 @@ export function PublicWebsite() {
         </div>
       </section>
 
-      {/* Quiet Footer */}
-      <footer className="border-t border-[#E5E7E4] dark:border-[#242A27] py-12">
-        <div className="mx-auto max-w-7xl px-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
-          <div>
+      {/* Enterprise Footer with Legal & Compliance Links */}
+      <footer className="border-t border-[#E5E7E4] dark:border-[#242A27] py-14">
+        <div className="mx-auto max-w-7xl px-6 grid gap-10 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="lg:col-span-1">
             <p className="font-display text-base font-bold">KoraDesk</p>
-            <p className="mt-1 text-xs text-[#5F6662] dark:text-[#9BA39F]">
-              WhatsApp-First AI Business Automation Platform
+            <p className="mt-2 text-xs leading-relaxed text-[#5F6662] dark:text-[#9BA39F]">
+              WhatsApp-First AI Business Automation Platform. Businesses connect their own WhatsApp Business accounts to automate customer communication with human oversight. KoraDesk does not sell WhatsApp conversation data.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-6 text-xs text-[#5F6662] dark:text-[#9BA39F]">
-            <a href="#product" className="hover:text-[#171918] dark:hover:text-[#F1F3F2]">Product</a>
-            <a href="#features" className="hover:text-[#171918] dark:hover:text-[#F1F3F2]">Features</a>
-            <a href="#industries" className="hover:text-[#171918] dark:hover:text-[#F1F3F2]">Industries</a>
-            <a href="#faq" className="hover:text-[#171918] dark:hover:text-[#F1F3F2]">Documentation</a>
-            <button type="button" onClick={() => setRoute('login')} className="hover:text-[#171918] dark:hover:text-[#F1F3F2]">
-              Privacy
-            </button>
-            <button type="button" onClick={() => setRoute('login')} className="hover:text-[#171918] dark:hover:text-[#F1F3F2]">
-              Terms
-            </button>
-            <a href="mailto:hello@koradesk.app" className="hover:text-[#171918] dark:hover:text-[#F1F3F2]">
-              Contact
-            </a>
+
+          <div>
+            <p className="text-xs font-semibold text-[#171918] dark:text-[#F1F3F2] mb-3">Product</p>
+            <ul className="space-y-2 text-xs text-[#5F6662] dark:text-[#9BA39F]">
+              <li><a href="#product" className="hover:text-[#171918] dark:hover:text-[#F1F3F2]">Product Overview</a></li>
+              <li><a href="#features" className="hover:text-[#171918] dark:hover:text-[#F1F3F2]">Capabilities</a></li>
+              <li><a href="#industries" className="hover:text-[#171918] dark:hover:text-[#F1F3F2]">Industries</a></li>
+              <li><a href="#faq" className="hover:text-[#171918] dark:hover:text-[#F1F3F2]">FAQ &amp; Documentation</a></li>
+            </ul>
+          </div>
+
+          <div>
+            <p className="text-xs font-semibold text-[#171918] dark:text-[#F1F3F2] mb-3">Platform</p>
+            <ul className="space-y-2 text-xs text-[#5F6662] dark:text-[#9BA39F]">
+              <li>
+                <a
+                  href="/login"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setRoute('login');
+                  }}
+                  className="hover:text-[#171918] dark:hover:text-[#F1F3F2]"
+                >
+                  Dashboard Login
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/signup"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setRoute('signup');
+                  }}
+                  className="hover:text-[#171918] dark:hover:text-[#F1F3F2]"
+                >
+                  Create Workspace
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/data-deletion"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setRoute('data-deletion');
+                  }}
+                  className="hover:text-[#171918] dark:hover:text-[#F1F3F2]"
+                >
+                  Data Deletion Request
+                </a>
+              </li>
+            </ul>
+          </div>
+
+          <div>
+            <p className="text-xs font-semibold text-[#171918] dark:text-[#F1F3F2] mb-3">Legal</p>
+            <ul className="space-y-2 text-xs text-[#5F6662] dark:text-[#9BA39F]">
+              <li>
+                <a
+                  href="/privacy"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setRoute('privacy');
+                  }}
+                  className="hover:text-[#171918] dark:hover:text-[#F1F3F2]"
+                >
+                  Privacy Policy
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/terms"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setRoute('terms');
+                  }}
+                  className="hover:text-[#171918] dark:hover:text-[#F1F3F2]"
+                >
+                  Terms of Service
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/data-deletion"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setRoute('data-deletion');
+                  }}
+                  className="hover:text-[#171918] dark:hover:text-[#F1F3F2]"
+                >
+                  User Data Deletion
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/cookies"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setRoute('cookies');
+                  }}
+                  className="hover:text-[#171918] dark:hover:text-[#F1F3F2]"
+                >
+                  Cookie Policy
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/acceptable-use"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setRoute('acceptable-use');
+                  }}
+                  className="hover:text-[#171918] dark:hover:text-[#F1F3F2]"
+                >
+                  Acceptable Use Policy
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/contact"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setRoute('contact');
+                  }}
+                  className="hover:text-[#171918] dark:hover:text-[#F1F3F2]"
+                >
+                  Contact &amp; Privacy Enquiries
+                </a>
+              </li>
+            </ul>
           </div>
         </div>
       </footer>
